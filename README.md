@@ -46,6 +46,7 @@ image instead — the recipe is in
 |------|-----------|
 | `applications/halo/` | The Halo application (boot, BLE, Lua runtime, audio, display) |
 | `applications/duvi/` | Custom pure-C Duvi Eyewear OS + Zephyr QEMU hardware emulators (`hal_sim.c`, `halo_hw_emul.c`, `hal_halo.c`) |
+| `mock/` | Duvi host protocol codec (`duvi_frames.py`), Windows-to-QEMU bridge (`test_zephyr_docker_bridge.py`), `halo_smoke.py`, and laptop/Lua mocks |
 | `modules/halo/` | Reusable Halo C modules + Lua bindings (AEC, codecs, sensors, BLE services) |
 | `modules/lua/`, `modules/canvas/` | Lua 5.4 and the display/canvas + font stack |
 | `boards/arm/halo/` | The `halo` Zephyr board definition |
@@ -65,11 +66,11 @@ Key docs: [`SETUP.md`](applications/halo/SETUP.md) ·
 
 ## Duvi Eyewear OS (`applications/duvi/`) — QEMU Simulation & Build Guide
 
-[`applications/duvi/`](applications/duvi/) is a custom pure-C Zephyr 3.6.0 OS implementation of the **Duvi Eyewear Protocol v1**, decoupled behind a hardware abstraction boundary ([`duvi_hal.h`](applications/duvi/src/duvi_hal.h)) so it runs both on physical Halo silicon (`hal_halo.c`) and virtually inside Docker QEMU Cortex-M55 (`hal_sim.c` + [`halo_hw_emul.c`](applications/duvi/src/halo_hw_emul.c)).
+[`applications/duvi/`](applications/duvi/) is a custom pure-C Zephyr 3.6.0 OS implementation of the [**Duvi Eyewear Protocol v1**](applications/duvi/PROTOCOL.md), decoupled behind a hardware abstraction boundary ([`duvi_hal.h`](applications/duvi/src/duvi_hal.h)) so it runs both on physical Halo silicon (`hal_halo.c`) and virtually inside Docker QEMU Cortex-M55 (`hal_sim.c` + [`halo_hw_emul.c`](applications/duvi/src/halo_hw_emul.c)).
 
 ### Prerequisites
 * **Docker Desktop** (pulls `ghcr.io/brilliantlabsar/halo-firmware-ci:latest` with Zephyr 3.6.0, `west`, Zephyr SDK `0.16.8`, and `qemu-system-arm`)
-* For Windows host bridge tests: Python 3.12+ virtual environment in `../mock/.venv`
+* **Python 3.10+** for running the host bridge & mock tools in [`mock/`](mock/) (standard library works out of the box for `test_zephyr_docker_bridge.py` and `test_duvi_mock.py`; install `lupa` for `test_halo_emulator.py` and `numpy sounddevice opencv-python-headless` for live laptop mic/camera with `MockEyewearDevice`).
 
 ### 1. Build Virtual Cortex-M55 Image (`mps3_an547`)
 
@@ -99,18 +100,27 @@ On boot, QEMU executes self-tests for all emulated hardware blocks (`sim-flash` 
 
 > Physical-silicon-only blocks not simulated in QEMU: Alif BLE RF/HCI radio, `T5838` PDM mic capture, `lpcam` pixel DMA, `cdc200`/`mipi_dsi` scanout, Ethos-U55 NPU, and Alif Secure Enclave.
 
-### 3. Connect from Windows Host to Docker QEMU
+### 3. Connect from Host to Docker QEMU
 
-While Step 2 is running, open a second terminal in the sibling `mock/` folder:
+While Step 2 is running, open a second terminal in this repository's [`mock/`](mock/) folder:
 
 ```powershell
-cd ..\mock
-.\.venv\Scripts\python.exe test_zephyr_docker_bridge.py
+cd mock
+python test_zephyr_docker_bridge.py
 ```
 
 This connects over `127.0.0.1:7230` to the live Zephyr RTOS in Docker and runs protocol handshake (`HELLO` → `HELLO_ACK` + `BATTERY`), `START_MIC`, `PING`/`PONG`, CRC error checks, button/tap events, and unmodified `halo_smoke.py`.
 
-### 4. Build Real Halo OTA Binary (`-b halo --sysbuild`)
+### 4. Offline Mock & Laptop Media Tests (`mock/`)
+
+```powershell
+cd mock
+python test_duvi_mock.py       # Offline frame codec + MockEyewearDevice logic checks (stdlib only)
+pip install lupa
+python test_halo_emulator.py   # Runs stock-style main.lua + halo_smoke.py in-process via Lupa
+```
+
+### 5. Build Real Halo OTA Binary (`-b halo --sysbuild`)
 
 ```powershell
 docker run --rm -v "${PWD}:/work" `
