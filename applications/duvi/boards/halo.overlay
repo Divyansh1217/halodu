@@ -1,0 +1,15 @@
+&uart_ahi {
+	status = "disabled";
+};
+
+&uart3 {
+	dlf = < 11 >;
+	status = "okay";
+};
+
+/ {
+	chosen {
+		zephyr,cortex-m-idle-timer = &rtc0;
+		zephyr,console = &uart3;
+	};
+};

@@ -45,6 +45,7 @@ image instead — the recipe is in
 | Path | What it is |
 |------|-----------|
 | `applications/halo/` | The Halo application (boot, BLE, Lua runtime, audio, display) |
+| `applications/duvi/` | Custom pure-C Duvi Eyewear OS + Zephyr QEMU hardware emulators (`hal_sim.c`, `halo_hw_emul.c`, `hal_halo.c`) |
 | `modules/halo/` | Reusable Halo C modules + Lua bindings (AEC, codecs, sensors, BLE services) |
 | `modules/lua/`, `modules/canvas/` | Lua 5.4 and the display/canvas + font stack |
 | `boards/arm/halo/` | The `halo` Zephyr board definition |
@@ -61,6 +62,61 @@ Key docs: [`SETUP.md`](applications/halo/SETUP.md) ·
 [`BUTTON_LED_GUIDE.md`](applications/halo/BUTTON_LED_GUIDE.md) ·
 [`PAIRING.md`](PAIRING.md) ·
 [`PM_SLEEP.md`](applications/halo/PM_SLEEP.md)
+
+## Duvi Eyewear OS (`applications/duvi/`) — QEMU Simulation & Build Guide
+
+[`applications/duvi/`](applications/duvi/) is a custom pure-C Zephyr 3.6.0 OS implementation of the **Duvi Eyewear Protocol v1**, decoupled behind a hardware abstraction boundary ([`duvi_hal.h`](applications/duvi/src/duvi_hal.h)) so it runs both on physical Halo silicon (`hal_halo.c`) and virtually inside Docker QEMU Cortex-M55 (`hal_sim.c` + [`halo_hw_emul.c`](applications/duvi/src/halo_hw_emul.c)).
+
+### Prerequisites
+* **Docker Desktop** (pulls `ghcr.io/brilliantlabsar/halo-firmware-ci:latest` with Zephyr 3.6.0, `west`, Zephyr SDK `0.16.8`, and `qemu-system-arm`)
+* For Windows host bridge tests: Python 3.12+ virtual environment in `../mock/.venv`
+
+### 1. Build Virtual Cortex-M55 Image (`mps3_an547`)
+
+Compile inside the Linux container (`/tmp/build_sim`) so Zephyr symlinks work cleanly on Windows mounts, then copy `zephyr.elf` back to `build_sim/zephyr.elf`:
+
+```powershell
+docker run --rm -v "${PWD}:/work" `
+  ghcr.io/brilliantlabsar/halo-firmware-ci:latest `
+  bash -c "cd /opt/workspace && west build -b mps3_an547 /work/applications/duvi -d /tmp/build_sim -p && mkdir -p /work/build_sim && cp /tmp/build_sim/zephyr/zephyr.elf /work/build_sim/zephyr.elf"
+```
+
+### 2. Boot Halo Zephyr OS + Hardware Emulators in Docker QEMU
+
+Run QEMU (`cortex-m55` / `mps3-an547`) exposing UART1 as the virtual BLE GATT TCP bridge on port `7230`:
+
+```powershell
+docker run --rm -it -p 7230:7230 `
+  -v "${PWD}:/work" `
+  ghcr.io/brilliantlabsar/halo-firmware-ci:latest `
+  /opt/toolchains/zephyr-sdk-0.16.8/sysroots/x86_64-pokysdk-linux/usr/bin/qemu-system-arm `
+  -cpu cortex-m55 -machine mps3-an547 -nographic -monitor none `
+  -icount shift=7,align=off,sleep=off -rtc clock=vm `
+  -serial stdio -serial tcp::7230,server,nowait -kernel /work/build_sim/zephyr.elf
+```
+
+On boot, QEMU executes self-tests for all emulated hardware blocks (`sim-flash` + LittleFS `/lfs`, `adc_emul`, `gpio_emul` + `input_gpio_button`, `i2c_emul` with real `BMA580` / `QMC6308` / `PAG7982` / `TPS65132` drivers, `dummy_dc` 256×256 display, and `speaker_protect` DSP) and prints `ALL DUVI OS VIRTUAL TESTS PASSED` before listening on port `7230`.
+
+> Physical-silicon-only blocks not simulated in QEMU: Alif BLE RF/HCI radio, `T5838` PDM mic capture, `lpcam` pixel DMA, `cdc200`/`mipi_dsi` scanout, Ethos-U55 NPU, and Alif Secure Enclave.
+
+### 3. Connect from Windows Host to Docker QEMU
+
+While Step 2 is running, open a second terminal in the sibling `mock/` folder:
+
+```powershell
+cd ..\mock
+.\.venv\Scripts\python.exe test_zephyr_docker_bridge.py
+```
+
+This connects over `127.0.0.1:7230` to the live Zephyr RTOS in Docker and runs protocol handshake (`HELLO` → `HELLO_ACK` + `BATTERY`), `START_MIC`, `PING`/`PONG`, CRC error checks, button/tap events, and unmodified `halo_smoke.py`.
+
+### 4. Build Real Halo OTA Binary (`-b halo --sysbuild`)
+
+```powershell
+docker run --rm -v "${PWD}:/work" `
+  ghcr.io/brilliantlabsar/halo-firmware-ci:latest `
+  bash -c "cd /opt/workspace && west build --sysbuild -b halo /work/applications/duvi -d /tmp/build_halo -p && cp /tmp/build_halo/duvi/zephyr/zephyr.signed.bin /work/duvi.signed.bin"
+```
 
 ## A note on update safety
 

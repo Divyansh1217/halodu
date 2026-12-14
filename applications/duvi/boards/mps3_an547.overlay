@@ -1,0 +1,130 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+#include <zephyr/dt-bindings/gpio/gpio.h>
+#include <zephyr/dt-bindings/i2c/i2c.h>
+
+/ {
+	soc {
+		flashcontroller0: flash-controller@f0000000 {
+			compatible = "zephyr,sim-flash";
+			reg = <0xf0000000 DT_SIZE_K(64)>;
+			#address-cells = <1>;
+			#size-cells = <1>;
+			erase-value = <0xff>;
+
+			sim_flash0: flash_sim@0 {
+				status = "okay";
+				compatible = "soc-nv-flash";
+				erase-block-size = <4096>;
+				write-block-size = <1>;
+				reg = <0x00000000 DT_SIZE_K(64)>;
+
+				partitions {
+					compatible = "fixed-partitions";
+					#address-cells = <1>;
+					#size-cells = <1>;
+
+					storage_partition: partition@0 {
+						label = "storage";
+						reg = <0x00000000 DT_SIZE_K(64)>;
+					};
+				};
+			};
+		};
+	};
+
+	adc0: adc_emul {
+		compatible = "zephyr,adc-emul";
+		status = "okay";
+		nchannels = <2>;
+		ref-internal-mv = <3300>;
+		#io-channel-cells = <1>;
+	};
+
+	gpio_emul0: gpio_emul@f0030000 {
+		compatible = "zephyr,gpio-emul";
+		reg = <0xf0030000 0x1000>;
+		gpio-controller;
+		#gpio-cells = <2>;
+		ngpios = <16>;
+		rising-edge;
+		falling-edge;
+		status = "okay";
+	};
+
+	wake_button: wake_button {
+		compatible = "gpio-button";
+		gpios = <&gpio_emul0 0 GPIO_ACTIVE_LOW>;
+		label = "WAKEUP";
+		debounce-ms = <10>;
+		long-press-ms = <500 1000 2000>;
+		double-click-ms = <60>;
+		status = "okay";
+	};
+
+	i2c_emul0: i2c@f0020000 {
+		compatible = "zephyr,i2c-emul-controller";
+		reg = <0xf0020000 0x1000>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		clock-frequency = <I2C_BITRATE_FAST>;
+		status = "okay";
+
+		bma580_emul: bma580@18 {
+			compatible = "bosch,bma580";
+			reg = <0x18>;
+			int1-gpios = <&gpio_emul0 6 GPIO_ACTIVE_HIGH>;
+			int1-config = <0x0B>;
+			int2-config = <0x0F>;
+			range = <2>;
+			odr = "200";
+			status = "okay";
+		};
+
+		qmc6308_emul: qmc6308@2c {
+			compatible = "qst,qmc6308";
+			reg = <0x2c>;
+			status = "okay";
+		};
+
+		pag7982_emul: pag7982@40 {
+			compatible = "pixart,pag7982";
+			reg = <0x40>;
+			reset-gpios = <&gpio_emul0 1 GPIO_ACTIVE_LOW>;
+			power-gpios = <&gpio_emul0 2 GPIO_ACTIVE_HIGH>;
+			pixclk = <24000000>;
+			frame-rate = <1>;
+			status = "okay";
+		};
+
+		tps65132_emul: tps65132@3e {
+			compatible = "ti,tps65132";
+			reg = <0x3e>;
+			supply-gpios = <&gpio_emul0 3 GPIO_ACTIVE_HIGH>;
+			apps = "40ma";
+			status = "okay";
+
+			veng_emul: VENG {
+				regulator-name = "veng";
+				regulator-init-microvolt = <4500000>;
+				enable-gpios = <&gpio_emul0 4 GPIO_ACTIVE_HIGH>;
+				startup-delay-us = <5000>;
+				status = "okay";
+			};
+
+			vpos_emul: VPOS {
+				regulator-name = "vpos";
+				regulator-init-microvolt = <5500000>;
+				enable-gpios = <&gpio_emul0 5 GPIO_ACTIVE_HIGH>;
+				startup-delay-us = <5000>;
+				status = "okay";
+			};
+		};
+	};
+
+	dummy_dc: dummy_dc {
+		compatible = "zephyr,dummy-dc";
+		width = <256>;
+		height = <256>;
+		status = "okay";
+	};
+};
