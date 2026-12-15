@@ -187,12 +187,22 @@ async def run_live_mic(device: int | None = None):
     print(f"Mic: [{dev_idx}] {dev_name}")
     print("Streaming 16 kHz PCM into QEMU Cortex-M55. Say 'Hello Duvi' (Ctrl+C to stop)...")
 
+    def _play_wake_ding():
+        t = np.arange(int(0.11 * 16000), dtype=np.float32) / 16000.0
+        env = np.exp(-t * 28.0) * np.minimum(1.0, t / 0.008)
+        tone = 0.25 * env * (0.65 * np.sin(2.0 * np.pi * 880.0 * t) + 0.35 * np.sin(2.0 * np.pi * 1318.5 * t))
+        try:
+            sd.play(tone, samplerate=16000, blocking=False)
+        except Exception:
+            pass
+
     async def recv_events():
         seq = 10
         while True:
             evt = await wait_frame(inbox, timeout=3600.0)
             if evt["type"] == f.EVENT_TAP and evt["payload"] == b"wake:hello_duvi":
-                print("\n>>> WAKE DETECTED BY HALO ZEPHYR OS: 'hello duvi' -> activating START_MIC!", flush=True)
+                _play_wake_ding()
+                print("\n>>> WAKE DETECTED BY HALO ZEPHYR OS: 'hello duvi' [ding!] -> activating START_MIC!", flush=True)
                 seq += 1
                 await send_pkt(writer, b"\x01" + f.encode(f.START_MIC, seq, b""))
             elif evt["type"] == f.ACK:
