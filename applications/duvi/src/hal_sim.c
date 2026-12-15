@@ -23,6 +23,8 @@
 #include <string.h>
 
 #include "speaker_protect.h"
+#include "wake_word.h"
+#include "wake_test_samples.h"
 
 /*
  * Virtual hardware drivers wired via Zephyr's in-tree hardware emulators:
@@ -351,10 +353,40 @@ static void dispatch_bridge_packet(const uint8_t *pkt, size_t len)
 		printk("[HAL-SIM] Injected %s (%s)\n",
 		       pkt[0] == 0xF1U ? "button" : "tap", (const char *)msg.data);
 		(void)k_msgq_put(&duvi_sim_rxq, &msg, K_MSEC(100));
+	} else if (pkt[0] == 0xF3U && len > 1U && ((len - 1U) & 1U) == 0U) {
+		bool evaluated = false;
+		struct duvi_wake_scores sc = { 0 };
+		size_t n_samp = (len - 1U) / 2U;
+		if (duvi_wake_feed_pcm((const int16_t *)&pkt[1], n_samp, &evaluated, &sc) == 0 &&
+		    evaluated) {
+			printk("[WAKE] p(silence)=%.3f p(other)=%.3f p(hello_duvi)=%.3f%s\n",
+			       (double)sc.silence, (double)sc.other, (double)sc.hello_duvi,
+			       sc.triggered ? " [TRIGGERED]" : "");
+			if (sc.triggered) {
+				duvi_wake_reset();
+				msg.kind = SIM_EVT_TAP;
+				memcpy(msg.data, "wake:hello_duvi", 16);
+				msg.len = 16U;
+				(void)k_msgq_put(&duvi_sim_rxq, &msg, K_MSEC(100));
+			}
+		}
+		if (bridge_uart != NULL && device_is_ready(bridge_uart)) {
+			uint8_t pct = evaluated ? (uint8_t)(sc.hello_duvi * 100.0f) : 0U;
+			k_mutex_lock(&uart_tx_lock, K_FOREVER);
+			uart_poll_out(bridge_uart, 0x04U);
+			uart_poll_out(bridge_uart, 0x00U);
+			uart_poll_out(bridge_uart, 0xF5U);
+			uart_poll_out(bridge_uart, evaluated ? 1U : 0U);
+			uart_poll_out(bridge_uart, pct);
+			uart_poll_out(bridge_uart, (evaluated && sc.triggered) ? 1U : 0U);
+			k_mutex_unlock(&uart_tx_lock);
+		}
+	} else if (pkt[0] == 0xF4U) {
+		duvi_wake_reset();
 	}
 }
 
-RING_BUF_DECLARE(uart_rx_rb, 2048);
+RING_BUF_DECLARE(uart_rx_rb, 16384);
 static K_SEM_DEFINE(uart_rx_sem, 0, 1);
 
 static void bridge_uart_isr(const struct device *dev, void *user_data)
@@ -386,7 +418,7 @@ static void uart_bridge_loop(void)
 	size_t hdr_pos = 0U;
 	uint16_t body_want = 0U;
 	size_t body_pos = 0U;
-	static uint8_t body_buf[DUVI_MAX_FRAME_LEN + 2U];
+	static uint8_t body_buf[700];
 
 	printk("[HAL-SIM] Listening for external host connections on UART1 (IRQ)...\n");
 
@@ -525,6 +557,21 @@ static void run_halo_hw_emul_tests(void)
 		 "speaker_protect limiter did not clamp");
 	printk("PASS: speaker_protect DSP (%u frames, %u limited, min_gain=%d/32768, peak=%d)\n",
 	       sp_stats.frames, sp_stats.limited_frames, sp_stats.min_gain_q15, sp_stats.peak_out);
+
+	/* 7. Always-on 'hello duvi' DS-CNN Wake Word via TFLite Micro + CMSIS-DSP */
+	__ASSERT(duvi_wake_init() == 0, "duvi_wake_init failed");
+	struct duvi_wake_scores sc_pos = { 0 };
+	struct duvi_wake_scores sc_neg = { 0 };
+	__ASSERT(duvi_wake_eval_window(g_test_pcm_hello_duvi, DUVI_WAKE_WINDOW_SAMPLES, &sc_pos) == 0,
+		 "wake eval pos failed");
+	__ASSERT(sc_pos.triggered && sc_pos.hello_duvi >= 0.65f,
+		 "wake word missed unseen 'hello duvi' clip");
+	__ASSERT(duvi_wake_eval_window(g_test_pcm_negative, DUVI_WAKE_WINDOW_SAMPLES, &sc_neg) == 0,
+		 "wake eval neg failed");
+	__ASSERT(!sc_neg.triggered && sc_neg.hello_duvi < 0.25f,
+		 "wake word false-triggered on negative 'hello' clip");
+	printk("PASS: TFLM wake word 'hello duvi' (pos=%.3f -> WAKE, neg='hello' %.3f -> IGNORE)\n",
+	       (double)sc_pos.hello_duvi, (double)sc_neg.hello_duvi);
 }
 
 static void send_and_expect(uint8_t tx_type, uint16_t seq, const uint8_t *payload,

@@ -11,6 +11,7 @@ project(duvi_eyewear_os)
 target_sources(app PRIVATE
     src/main.c
     src/duvi_proto.c
+    src/wake_word.cc
 )
 
 if(CONFIG_HALO_BOARD)

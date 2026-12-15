@@ -7,8 +7,13 @@ build*/
 *.bkp
 *.orig
 *.pyc
+**/__pycache__/
+*.signed.bin
 .DS_Store
 .venv/
+mock/.venv/
+wake_word/.venv/
+wake_word/data/
 
 # Claude Code skill, not build output (re-include past build*/)
 !/.claude/skills/build/

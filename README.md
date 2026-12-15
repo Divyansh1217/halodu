@@ -45,8 +45,9 @@ image instead — the recipe is in
 | Path | What it is |
 |------|-----------|
 | `applications/halo/` | The Halo application (boot, BLE, Lua runtime, audio, display) |
-| `applications/duvi/` | Custom pure-C Duvi Eyewear OS + Zephyr QEMU hardware emulators (`hal_sim.c`, `halo_hw_emul.c`, `hal_halo.c`) |
+| `applications/duvi/` | Custom pure-C Duvi Eyewear OS (`wake_word.cc`, `duvi_proto.c`) + Zephyr QEMU hardware emulators (`hal_sim.c`, `halo_hw_emul.c`, `hal_halo.c`) |
 | `mock/` | Duvi host protocol codec (`duvi_frames.py`), Windows-to-QEMU bridge (`test_zephyr_docker_bridge.py`), `halo_smoke.py`, and laptop/Lua mocks |
+| `wake_word/` | Offline `"hello duvi"` wake-word trainer (`train_model.py`), 2–4 sample voice calibration (`enroll_voice.py`), and live mic QEMU simulator (`test_wake_sim.py`) |
 | `modules/halo/` | Reusable Halo C modules + Lua bindings (AEC, codecs, sensors, BLE services) |
 | `modules/lua/`, `modules/canvas/` | Lua 5.4 and the display/canvas + font stack |
 | `boards/arm/halo/` | The `halo` Zephyr board definition |
@@ -74,10 +75,10 @@ Key docs: [`SETUP.md`](applications/halo/SETUP.md) ·
 
 ### 1. Build Virtual Cortex-M55 Image (`mps3_an547`)
 
-Compile inside the Linux container (`/tmp/build_sim`) so Zephyr symlinks work cleanly on Windows mounts, then copy `zephyr.elf` back to `build_sim/zephyr.elf`:
+Compile inside the Linux container (`/tmp/build_sim`) so Zephyr symlinks work cleanly on Windows mounts (`CMAKE_BUILD_PARALLEL_LEVEL=4` avoids OOM when compiling TFLite Micro C++ sources), then copy `zephyr.elf` back to `build_sim/zephyr.elf`:
 
 ```powershell
-docker run --rm -v "${PWD}:/work" `
+docker run --rm -e CMAKE_BUILD_PARALLEL_LEVEL=4 -v "${PWD}:/work" `
   ghcr.io/brilliantlabsar/halo-firmware-ci:latest `
   bash -c "cd /opt/workspace && west build -b mps3_an547 /work/applications/duvi -d /tmp/build_sim -p && mkdir -p /work/build_sim && cp /tmp/build_sim/zephyr/zephyr.elf /work/build_sim/zephyr.elf"
 ```
@@ -96,9 +97,9 @@ docker run --rm -it -p 7230:7230 `
   -serial stdio -serial tcp::7230,server,nowait -kernel /work/build_sim/zephyr.elf
 ```
 
-On boot, QEMU executes self-tests for all emulated hardware blocks (`sim-flash` + LittleFS `/lfs`, `adc_emul`, `gpio_emul` + `input_gpio_button`, `i2c_emul` with real `BMA580` / `QMC6308` / `PAG7982` / `TPS65132` drivers, `dummy_dc` 256×256 display, and `speaker_protect` DSP) and prints `ALL DUVI OS VIRTUAL TESTS PASSED` before listening on port `7230`.
+On boot, QEMU executes self-tests for all emulated hardware blocks (`sim-flash` + LittleFS `/lfs`, `adc_emul`, `gpio_emul` + `input_gpio_button`, `i2c_emul` with real `BMA580` / `QMC6308` / `PAG7982` / `TPS65132` drivers, `dummy_dc` 256×256 display, `speaker_protect` DSP, and TFLite Micro `"hello duvi"` wake-word inference) and prints `ALL DUVI OS VIRTUAL TESTS PASSED` before listening on port `7230`.
 
-> Physical-silicon-only blocks not simulated in QEMU: Alif BLE RF/HCI radio, `T5838` PDM mic capture, `lpcam` pixel DMA, `cdc200`/`mipi_dsi` scanout, Ethos-U55 NPU, and Alif Secure Enclave.
+> Physical-silicon-only blocks not simulated in QEMU: Alif BLE RF/HCI radio, `T5838` PDM mic capture, `lpcam` pixel DMA, `cdc200`/`mipi_dsi` scanout, Ethos-U55 NPU (QEMU runs the CPU INT8 TFLite model while real Halo hardware builds select the Vela Ethos-U55 NPU model automatically via `CONFIG_ARM_ETHOS_U`), and Alif Secure Enclave.
 
 ### 3. Connect from Host to Docker QEMU
 
@@ -123,9 +124,32 @@ python test_halo_emulator.py   # Runs stock-style main.lua + halo_smoke.py in-pr
 ### 5. Build Real Halo OTA Binary (`-b halo --sysbuild`)
 
 ```powershell
-docker run --rm -v "${PWD}:/work" `
+docker run --rm -e CMAKE_BUILD_PARALLEL_LEVEL=4 -v "${PWD}:/work" `
   ghcr.io/brilliantlabsar/halo-firmware-ci:latest `
   bash -c "cd /opt/workspace && west build --sysbuild -b halo /work/applications/duvi -d /tmp/build_halo -p && cp /tmp/build_halo/duvi/zephyr/zephyr.signed.bin /work/duvi.signed.bin"
+```
+
+### 6. Offline `"Hello Duvi"` Wake Word (`wake_word/`)
+
+[`applications/duvi/src/wake_word.cc`](applications/duvi/src/wake_word.cc) runs an always-on offline `"hello duvi"` keyword detector on-device with zero cloud calls during idle listening:
+
+* **Architecture (`hello_duvi_mixednet`, [`wake_word/train_model.py`](wake_word/train_model.py)):** `16,755`-param `microWakeWord`-inspired temporal MixedNet on `49×32` CMSIS-DSP log-mel features (`16 kHz`, `1.0 s` sliding window, `200 ms` stride), distilled from `openWakeWord` 96-dim speech embeddings, with a DSP AC-RMS/peak silence gate and `1.5 s` refractory cooldown (`0.78` threshold).
+* **Footprint:** **`28.1 KB` Vela (`100%` Ethos-U55 NPU ops, `9.78 KiB` SRAM)** / **`34.8 KB` INT8 TFLite (CPU/QEMU)** compiled directly into [`wake_word_model.h`](applications/duvi/src/wake_word_model.h).
+* **Turn Lifecycle:** `DUVI_MODE_IDLE` (local wake listening, `$0` API cost) → `"Hello Duvi"` emits `EVENT_TAP("wake:hello_duvi")` → host sends `START_MIC` (`0x10`, `DUVI_MODE_MIC`) → after STT end-of-utterance / silence timeout, host sends `STOP_MIC` (`0x11`) to return to `DUVI_MODE_IDLE` while BLE stays connected.
+
+```powershell
+cd wake_word
+python -m venv .venv
+.\.venv\Scripts\pip.exe install -r requirements.txt
+
+# 1. Automated QEMU streaming test (silence + 'hello' + unseen 'hello duvi')
+.\.venv\Scripts\python.exe test_wake_sim.py
+
+# 2. Live laptop microphone streaming into QEMU Cortex-M55
+.\.venv\Scripts\python.exe test_wake_sim.py --mic
+
+# 3. Optional: Record 2–4 takes of your voice, low-LR fine-tune, and rebuild firmware
+.\.venv\Scripts\python.exe enroll_voice.py
 ```
 
 ## A note on update safety

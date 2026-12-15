@@ -1,10 +1,12 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "duvi_hal.h"
+#include "wake_word.h"
 
 #include <zephyr/sys/printk.h>
 
 int duvi_hal_init(void)
 {
+	(void)duvi_wake_init();
 	printk("[HAL-HALO] Initialized Duvi OS on physical Halo board\n");
 	return 0;
 }
