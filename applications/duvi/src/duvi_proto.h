@@ -55,6 +55,7 @@ int duvi_frame_decode(const uint8_t *raw, size_t raw_len, uint8_t *out_kind,
 
 void duvi_proto_init(void);
 enum duvi_mode duvi_proto_mode(void);
+void duvi_proto_feed_mic_pcm(const int16_t *pcm, size_t num_samples);
 void duvi_proto_handle_rx(const uint8_t *raw, size_t len);
 void duvi_proto_emit_button(const char *kind);
 void duvi_proto_emit_tap(const char *kind);

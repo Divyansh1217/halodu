@@ -197,6 +197,8 @@ async def run_live_mic(device: int | None = None):
                 await send_pkt(writer, b"\x01" + f.encode(f.START_MIC, seq, b""))
             elif evt["type"] == f.ACK:
                 print(f">>> Voice stream active (ACK seq={evt['seq']})", flush=True)
+            elif evt["type"] == f.STATE and evt["payload"] == b"\x00":
+                print("\n<<< Mic silence timeout (5s) -> returned to IDLE (listening for 'Hello Duvi')", flush=True)
 
     async def meter_loop():
         while True:

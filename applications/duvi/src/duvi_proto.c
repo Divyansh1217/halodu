@@ -4,7 +4,11 @@
 
 #include <string.h>
 
+#define DUVI_MIC_SILENCE_TIMEOUT_SAMPLES (16000U * 5U) /* 5.0 s at 16 kHz */
+#define DUVI_MIC_VAD_PEAK_THRESH 80
+
 static enum duvi_mode current_mode = DUVI_MODE_IDLE;
+static size_t mic_silence_samples = 0U;
 
 uint16_t duvi_crc16(const uint8_t *data, size_t len)
 {
@@ -110,11 +114,50 @@ static void send_error(uint16_t seq, uint8_t code, const char *msg)
 void duvi_proto_init(void)
 {
 	current_mode = DUVI_MODE_IDLE;
+	mic_silence_samples = 0U;
 }
 
 enum duvi_mode duvi_proto_mode(void)
 {
 	return current_mode;
+}
+
+void duvi_proto_feed_mic_pcm(const int16_t *pcm, size_t num_samples)
+{
+	if (current_mode != DUVI_MODE_MIC || pcm == NULL || num_samples == 0U) {
+		return;
+	}
+
+	int32_t sum = 0;
+	for (size_t i = 0U; i < num_samples; i++) {
+		sum += pcm[i];
+	}
+	int32_t mean = sum / (int32_t)num_samples;
+	int32_t peak_dev = 0;
+	for (size_t i = 0U; i < num_samples; i++) {
+		int32_t d = pcm[i] - mean;
+		if (d < 0) {
+			d = -d;
+		}
+		if (d > peak_dev) {
+			peak_dev = d;
+		}
+	}
+
+	if (peak_dev >= DUVI_MIC_VAD_PEAK_THRESH) {
+		mic_silence_samples = 0U;
+		return;
+	}
+
+	mic_silence_samples += num_samples;
+	if (mic_silence_samples >= DUVI_MIC_SILENCE_TIMEOUT_SAMPLES) {
+		uint8_t idle_state = (uint8_t)DUVI_MODE_IDLE;
+		mic_silence_samples = 0U;
+		(void)duvi_hal_mic_stop();
+		duvi_hal_led_set(false);
+		current_mode = DUVI_MODE_IDLE;
+		send_reply(DUVI_MSG_STATE, 0U, &idle_state, 1U);
+	}
 }
 
 void duvi_proto_handle_rx(const uint8_t *raw, size_t len)
@@ -158,12 +201,14 @@ void duvi_proto_handle_rx(const uint8_t *raw, size_t len)
 		break;
 	}
 	case DUVI_MSG_START_MIC:
+		mic_silence_samples = 0U;
 		(void)duvi_hal_mic_start();
 		duvi_hal_led_set(true);
 		current_mode = DUVI_MODE_MIC;
 		send_reply(DUVI_MSG_ACK, seq, NULL, 0U);
 		break;
 	case DUVI_MSG_STOP_MIC:
+		mic_silence_samples = 0U;
 		(void)duvi_hal_mic_stop();
 		duvi_hal_led_set(false);
 		current_mode = DUVI_MODE_IDLE;

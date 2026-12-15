@@ -357,6 +357,7 @@ static void dispatch_bridge_packet(const uint8_t *pkt, size_t len)
 		bool evaluated = false;
 		struct duvi_wake_scores sc = { 0 };
 		size_t n_samp = (len - 1U) / 2U;
+		duvi_proto_feed_mic_pcm((const int16_t *)&pkt[1], n_samp);
 		if (duvi_wake_feed_pcm((const int16_t *)&pkt[1], n_samp, &evaluated, &sc) == 0 &&
 		    evaluated) {
 			printk("[WAKE] p(silence)=%.3f p(other)=%.3f p(hello_duvi)=%.3f%s\n",
