@@ -311,7 +311,7 @@ def load_finetuning_real_negatives() -> tuple[list[np.ndarray], list[np.ndarray]
     return train_negs, val_negs
 
 
-def build_dataset(include_user: bool = True, user_fraction: float = 0.07):
+def build_dataset(include_user: bool = True, user_fraction: float = 0.025):
     kokoro_items = generate_kokoro_clips()
     rng = np.random.default_rng(42)
 

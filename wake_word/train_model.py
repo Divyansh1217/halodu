@@ -92,21 +92,22 @@ def build_microwake_mixednet(batch_size=None, include_distill: bool = False) -> 
         return t
 
     # Temporal receptive fields scaled for 1.0s phrase while keeping 100% Ethos-U55 ops
-    x = mixconv_block(x, 48, time_kernel=5, stride=(2, 2))   # -> (13, 8, 48)
-    x = mixconv_block(x, 64, time_kernel=7, stride=(2, 2))   # -> (7, 4, 64)
-    x = mixconv_block(x, 96, time_kernel=9, stride=(1, 1))   # -> (7, 4, 96)
+    x = mixconv_block(x, 64, time_kernel=5, stride=(2, 2))   # -> (13, 8, 64)
+    x = mixconv_block(x, 96, time_kernel=7, stride=(2, 2))   # -> (7, 4, 96)
+    x = mixconv_block(x, 128, time_kernel=9, stride=(1, 1))  # -> (7, 4, 128)
 
     # Coarse 3x2 time-frequency pooling ((7,4)->(3,2)) preserves 'hello'->'duvi' order + low/high bands
-    feat = tf.keras.layers.AveragePooling2D(pool_size=(2, 2), strides=(2, 2))(x)  # -> (3, 2, 96)
+    feat = tf.keras.layers.AveragePooling2D(pool_size=(2, 2), strides=(2, 2))(x)  # -> (3, 2, 128)
     feat = tf.keras.layers.DepthwiseConv2D((3, 2), padding="valid", use_bias=False)(feat)
     feat = tf.keras.layers.BatchNormalization()(feat)
     feat = tf.keras.layers.ReLU()(feat)
-    feat = tf.keras.layers.Reshape((96,))(feat)
+    feat = tf.keras.layers.Reshape((128,))(feat)
     drop = tf.keras.layers.Dropout(0.30)(feat)
     probs = tf.keras.layers.Dense(3, activation="softmax", name="probs")(drop)
 
     if include_distill:
-        emb_norm = tf.keras.layers.Lambda(lambda z: tf.math.l2_normalize(z, axis=-1), name="emb_norm")(feat)
+        proj = tf.keras.layers.Dense(96, use_bias=False, name="oww_proj")(feat)
+        emb_norm = tf.keras.layers.Lambda(lambda z: tf.math.l2_normalize(z, axis=-1), name="emb_norm")(proj)
         return tf.keras.Model(inp, {"probs": probs, "emb_norm": emb_norm}, name="hello_duvi_mixednet_train")
     return tf.keras.Model(inp, probs, name="hello_duvi_mixednet")
 
@@ -374,10 +375,10 @@ def train_pipeline(finetune: bool = False, train_base: bool = False) -> None:
                 va_acc = float(hist.history["val_accuracy"][0])
                 va_loss = float(hist.history["val_loss"][0])
             score = va_acc - 0.15 * va_loss
-            # Extract inference-only weights (identical layers minus optional Lambda emb_norm)
+            # Extract inference-only weights (identical layers minus optional oww_proj / emb_norm)
             if score > best_score:
                 best_score = score
-                best_weights = [l.get_weights() for l in train_model.layers if l.name != "emb_norm"]
+                best_weights = [l.get_weights() for l in train_model.layers if l.name not in ("oww_proj", "emb_norm")]
             if ep % 4 == 0 or ep == epochs:
                 print(f"Base Epoch {ep:02d}/{epochs} - train_acc={tr_acc:.4f} val_acc={va_acc:.4f} val_loss={va_loss:.4f} (gap={tr_acc-va_acc:+.4f})")
 
