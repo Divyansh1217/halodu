@@ -22,7 +22,7 @@ constexpr uint32_t kNumFftBins = 257U; /* kFrameLen / 2 + 1 */
 constexpr uint32_t kNumMelBins = 32U;
 constexpr uint32_t kStreamStrideSamples = 3200U; /* 200 ms step */
 constexpr size_t kWakeCooldownSamples = 24000U; /* 1.5 s refractory cooldown */
-constexpr float kWakeThreshold = 0.78f;
+constexpr float kWakeThreshold = 0.70f;
 constexpr float kPi = 3.14159265358979323846f;
 
 constexpr size_t kTensorArenaSize = 48U * 1024U;
@@ -182,7 +182,7 @@ int duvi_wake_eval_window(const int16_t *pcm, size_t num_samples,
 		}
 	}
 	float ac_rms = sqrtf((float)(ac_sq / (double)num_samples));
-	if (ac_rms < 15.0f || peak_dev < 80.0f) {
+	if (ac_rms < 45.0f || peak_dev < 250.0f) {
 		out_scores->silence = 1.0f;
 		out_scores->other = 0.0f;
 		out_scores->hello_duvi = 0.0f;
