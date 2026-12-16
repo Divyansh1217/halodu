@@ -44,26 +44,21 @@ image instead — the recipe is in
 
 | Path | What it is |
 |------|-----------|
-| `applications/halo/` | The Halo application (boot, BLE, Lua runtime, audio, display) |
-| `applications/duvi/` | Custom pure-C Duvi Eyewear OS (`wake_word.cc`, `duvi_proto.c`) + Zephyr QEMU hardware emulators (`hal_sim.c`, `halo_hw_emul.c`, `hal_halo.c`) |
+| `applications/duvi/` | Custom pure-C Duvi Eyewear OS (`wake_word.cc`, `duvi_proto.c`, `tools/ota_flash.py`) + Zephyr QEMU hardware emulators (`hal_sim.c`, `halo_hw_emul.c`, `hal_halo.c`) |
 | `mock/` | Duvi host protocol codec (`duvi_frames.py`), Windows-to-QEMU bridge (`test_zephyr_docker_bridge.py`), `halo_smoke.py`, and laptop/Lua mocks |
 | `wake_word/` | Offline `"hello duvi"` wake-word trainer (`train_model.py`), 2–4 sample voice calibration (`enroll_voice.py`), and live mic QEMU simulator (`test_wake_sim.py`) |
-| `modules/halo/` | Reusable Halo C modules + Lua bindings (AEC, codecs, sensors, BLE services) |
+| `modules/halo/` | Reusable Halo C modules (AEC, codecs, sensors, BLE services) |
 | `modules/lua/`, `modules/canvas/` | Lua 5.4 and the display/canvas + font stack |
 | `boards/arm/halo/` | The `halo` Zephyr board definition |
 | `drivers/`, `subsys/` | Device drivers and subsystems (Halo-specific + inherited Alif SDK) |
 | `samples/halo/` | Small single-peripheral samples (mic, display, sensors, …) |
 | `west.yml` | The west manifest pinning Zephyr, HALs, and MCUboot |
-| `applications/halo/PROTOCOL.md` | BLE protocol reference for host apps |
+| `applications/duvi/PROTOCOL.md` | Duvi Eyewear BLE protocol v1 reference for host apps |
 
-Key docs: [`SETUP.md`](applications/halo/SETUP.md) ·
-[`FLASHING.md`](applications/halo/FLASHING.md) ·
-[`PROTOCOL.md`](applications/halo/PROTOCOL.md) ·
-[`BLE_SERVICES.md`](applications/halo/BLE_SERVICES.md) ·
-[`LUA_RUNTIME.md`](applications/halo/LUA_RUNTIME.md) ·
-[`BUTTON_LED_GUIDE.md`](applications/halo/BUTTON_LED_GUIDE.md) ·
+Key docs: [`applications/duvi/PROTOCOL.md`](applications/duvi/PROTOCOL.md) ·
 [`PAIRING.md`](PAIRING.md) ·
-[`PM_SLEEP.md`](applications/halo/PM_SLEEP.md)
+[`applications/duvi/tools/ota_flash.py`](applications/duvi/tools/ota_flash.py) ·
+[`applications/duvi/tools/dfu_flash.py`](applications/duvi/tools/dfu_flash.py)
 
 ## Duvi Eyewear OS (`applications/duvi/`) — QEMU Simulation & Build Guide
 

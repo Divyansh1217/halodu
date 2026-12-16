@@ -147,21 +147,22 @@ async def run_live_mic(device: int | None = None):
     import sounddevice as sd
 
     loop = asyncio.get_running_loop()
-    pcm_buf: deque[np.ndarray] = deque(maxlen=110)
+    pcm_buf: deque[np.ndarray] = deque(maxlen=400)
     data_ready = asyncio.Event()
-    state = {"rms": 0.0, "peak_rms": 0.0, "pct": 0, "voice_hold": 0}
+    state = {"rms": 0.0, "peak_rms": 0.0, "pct": 0, "voice_hold": 0, "speech_frames_left": 0}
 
     def _enqueue_pcm(blk: np.ndarray):
         rms = float(np.sqrt(np.mean(blk.astype(np.float32) ** 2)))
         state["rms"] = rms
         state["peak_rms"] = max(rms, state["peak_rms"] * 0.90)
-        if rms >= 35.0:
-            state["voice_hold"] = 60  # Keep 1.2 s uninterrupted speech + tail
+        if rms >= 60.0:
+            state["voice_hold"] = 65  # Keep 1.3 s speech + tail
+            state["speech_frames_left"] = len(pcm_buf) + 65
         elif state["voice_hold"] > 0:
             state["voice_hold"] -= 1
 
-        # During silence, cap pre-roll at 1.0 s (50 frames); max total lag capped at 2.2 s (110 frames)
-        if state["voice_hold"] == 0 and len(pcm_buf) >= 50:
+        # Only trim pre-roll silence when NO unread speech is sitting in pcm_buf
+        if state["speech_frames_left"] == 0 and len(pcm_buf) >= 50:
             pcm_buf.popleft()
         pcm_buf.append(blk)
         data_ready.set()
@@ -213,9 +214,9 @@ async def run_live_mic(device: int | None = None):
     async def meter_loop():
         while True:
             pct = state["pct"]
-            bars = "#" * int(pct // 5)
+            bars = "#" * int(pct // 10)
             print(
-                f"\r[MIC] rms={state['rms']:5.0f} peak={state['peak_rms']:5.0f} | [QEMU] p(hello_duvi)={pct:3d}% [{bars:<20}] (q={len(pcm_buf):3d})",
+                f"\r[MIC] rms={state['rms']:4.0f} pk={state['peak_rms']:4.0f} | p={pct:3d}% [{bars:<10}] q={len(pcm_buf):3d}   ",
                 end="",
                 flush=True,
             )
@@ -230,6 +231,8 @@ async def run_live_mic(device: int | None = None):
                     data_ready.clear()
                     await data_ready.wait()
                 blk = pcm_buf.popleft()
+                if state["speech_frames_left"] > 0:
+                    state["speech_frames_left"] -= 1
                 await send_pkt(writer, b"\xF3" + np.asarray(blk, dtype="<i2").tobytes())
                 evaluated, pct, trig = await asyncio.wait_for(flow_ack.get(), timeout=15.0)
                 if evaluated:
