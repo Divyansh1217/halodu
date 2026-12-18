@@ -20,9 +20,13 @@ constexpr uint32_t kFrameStep = 320U;
 constexpr uint32_t kNumFrames = 49U;
 constexpr uint32_t kNumFftBins = 257U; /* kFrameLen / 2 + 1 */
 constexpr uint32_t kNumMelBins = 32U;
-constexpr uint32_t kStreamStrideSamples = 3200U; /* 200 ms step */
+constexpr uint32_t kStreamStrideSamples = 480U; /* 30 ms step */
+constexpr size_t kSlidingWindowSize = 7U; /* 210 ms moving average */
 constexpr size_t kWakeCooldownSamples = 24000U; /* 1.5 s refractory cooldown */
-constexpr float kWakeThreshold = 0.70f;
+constexpr float kWakeThreshold = 0.60f;
+constexpr float kNormMean = -3.9999f;
+constexpr float kNormStd = 4.9875f;
+constexpr float kRmsGate = 35.0f;
 constexpr float kPi = 3.14159265358979323846f;
 
 constexpr size_t kTensorArenaSize = 48U * 1024U;
@@ -38,7 +42,10 @@ int16_t ring_pcm[DUVI_WAKE_WINDOW_SAMPLES];
 size_t ring_fill = 0U;
 size_t since_eval = 0U;
 size_t cooldown_samples = 0U;
-int consec_hits = 0;
+float prob_history[kSlidingWindowSize];
+size_t prob_fill = 0U;
+size_t prob_cursor = 0U;
+float prob_sum = 0.0f;
 
 arm_rfft_fast_instance_f32 rfft_inst;
 
@@ -155,7 +162,10 @@ void duvi_wake_reset(void)
 	ring_fill = 0U;
 	since_eval = 0U;
 	cooldown_samples = 0U;
-	consec_hits = 0;
+	memset(prob_history, 0, sizeof(prob_history));
+	prob_fill = 0U;
+	prob_cursor = 0U;
+	prob_sum = 0.0f;
 }
 
 int duvi_wake_eval_window(const int16_t *pcm, size_t num_samples,
@@ -182,7 +192,7 @@ int duvi_wake_eval_window(const int16_t *pcm, size_t num_samples,
 		}
 	}
 	float ac_rms = sqrtf((float)(ac_sq / (double)num_samples));
-	if (ac_rms < 45.0f || peak_dev < 250.0f) {
+	if (ac_rms < kRmsGate || peak_dev < 120.0f) {
 		out_scores->silence = 1.0f;
 		out_scores->other = 0.0f;
 		out_scores->hello_duvi = 0.0f;
@@ -190,8 +200,7 @@ int duvi_wake_eval_window(const int16_t *pcm, size_t num_samples,
 		return 0;
 	}
 
-	/* Compute 49x32 log-mel spectrogram with per-frame DC removal (matches features.py) */
-	double sum = 0.0;
+	/* Compute 49x32 log-mel spectrogram with per-frame DC removal */
 	for (uint32_t f = 0; f < kNumFrames; f++) {
 		uint32_t start = f * kFrameStep;
 		float fmean = 0.0f;
@@ -217,27 +226,17 @@ int duvi_wake_eval_window(const int16_t *pcm, size_t num_samples,
 				float im = fft_out[2U * k + 1U];
 				energy += (re * re + im * im) * mel_fb[m][k];
 			}
-			float val = logf(energy + 1e-6f);
-			log_mel[f * kNumMelBins + m] = val;
-			sum += (double)val;
+			log_mel[f * kNumMelBins + m] = logf(energy + 1e-6f);
 		}
 	}
 
 	const uint32_t total = kNumFrames * kNumMelBins;
-	float mean = (float)(sum / (double)total);
-	double sq_sum = 0.0;
-	for (uint32_t i = 0; i < total; i++) {
-		float d = log_mel[i] - mean;
-		sq_sum += (double)(d * d);
-	}
-	float std_val = sqrtf((float)(sq_sum / (double)total));
-
 	const float in_scale = input_tensor->params.scale;
 	const int32_t in_zp = input_tensor->params.zero_point;
 	int8_t *in_q = input_tensor->data.int8;
 
 	for (uint32_t i = 0; i < total; i++) {
-		float norm = (log_mel[i] - mean) / (std_val + 1e-5f);
+		float norm = (log_mel[i] - kNormMean) / (kNormStd + 1e-5f);
 		int32_t q = (int32_t)lroundf(norm / in_scale) + in_zp;
 		if (q < -128) {
 			q = -128;
@@ -300,24 +299,37 @@ int duvi_wake_feed_pcm(const int16_t *pcm, size_t num_samples,
 			struct duvi_wake_scores sc = { 0 };
 			since_eval = 0U;
 			if (duvi_wake_eval_window(ring_pcm, DUVI_WAKE_WINDOW_SAMPLES, &sc) == 0) {
-				if (sc.hello_duvi >= kWakeThreshold) {
-					consec_hits++;
+				if (prob_fill < kSlidingWindowSize) {
+					prob_history[prob_cursor] = sc.hello_duvi;
+					prob_sum += sc.hello_duvi;
+					prob_fill++;
 				} else {
-					consec_hits = 0;
+					prob_sum -= prob_history[prob_cursor];
+					prob_history[prob_cursor] = sc.hello_duvi;
+					prob_sum += sc.hello_duvi;
 				}
+				prob_cursor = (prob_cursor + 1U) % kSlidingWindowSize;
+				float avg_prob = (prob_fill == kSlidingWindowSize) ?
+					(prob_sum / (float)kSlidingWindowSize) : 0.0f;
+				bool triggered = (prob_fill == kSlidingWindowSize) &&
+					(avg_prob >= kWakeThreshold) &&
+					(sc.hello_duvi > sc.other);
 				if (out_evaluated) {
 					*out_evaluated = true;
 				}
 				if (out_scores) {
 					*out_scores = sc;
-					out_scores->triggered = (consec_hits >= 1);
+					out_scores->triggered = triggered;
 				}
-				if (consec_hits >= 1) {
+				if (triggered) {
 					/* Clear sliding window + hold 1.5s cooldown so one utterance triggers once */
 					memset(ring_pcm, 0, sizeof(ring_pcm));
 					ring_fill = 0U;
 					since_eval = 0U;
-					consec_hits = 0;
+					memset(prob_history, 0, sizeof(prob_history));
+					prob_fill = 0U;
+					prob_cursor = 0U;
+					prob_sum = 0.0f;
 					cooldown_samples = kWakeCooldownSamples;
 				}
 			}

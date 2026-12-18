@@ -219,6 +219,9 @@ void duvi_proto_handle_rx(const uint8_t *raw, size_t len)
 		current_mode = DUVI_MODE_PLAY;
 		send_reply(DUVI_MSG_ACK, seq, NULL, 0U);
 		break;
+	case DUVI_MSG_AUDIO_DATA:
+		(void)duvi_hal_speaker_write(payload, payload_len);
+		break;
 	case DUVI_MSG_PLAY_STOP:
 		(void)duvi_hal_speaker_stop();
 		current_mode = DUVI_MODE_IDLE;

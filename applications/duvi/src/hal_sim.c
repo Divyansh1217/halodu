@@ -281,6 +281,13 @@ int duvi_hal_speaker_start(void)
 	return 0;
 }
 
+int duvi_hal_speaker_write(const uint8_t *pcm, size_t len)
+{
+	ARG_UNUSED(pcm);
+	ARG_UNUSED(len);
+	return 0;
+}
+
 int duvi_hal_speaker_stop(void)
 {
 	printk("[HAL-SIM] speaker_stop()\n");

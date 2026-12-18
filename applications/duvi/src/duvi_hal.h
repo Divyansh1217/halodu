@@ -18,6 +18,7 @@ int duvi_hal_ble_send(const uint8_t *frame, size_t len);
 int duvi_hal_mic_start(void);
 int duvi_hal_mic_stop(void);
 int duvi_hal_speaker_start(void);
+int duvi_hal_speaker_write(const uint8_t *pcm, size_t len);
 int duvi_hal_speaker_stop(void);
 int duvi_hal_speaker_clear(void);
 int duvi_hal_camera_capture(void);

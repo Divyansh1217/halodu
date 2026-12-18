@@ -16,6 +16,7 @@ target_sources(app PRIVATE
 
 if(CONFIG_HALO_BOARD)
     target_sources(app PRIVATE src/hal_halo.c)
+    target_include_directories(app PRIVATE ../../drivers/audio/max98357a/include)
 else()
     target_sources(app PRIVATE
         src/hal_sim.c
